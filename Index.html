@@ -140,7 +140,41 @@
     function batchTotals(){return batch.reduce(function(totals,item){totals.sales+=Number(item.saleQty)||0;totals.additions+=Number(item.addQty)||0;return totals;},{sales:0,additions:0});}
     function renderBatch(){const container=document.getElementById("itemList"),totals=batchTotals();document.getElementById("batchTotalUnits").innerText="−"+totals.sales+" • +"+totals.additions;document.getElementById("btnItemCount").innerText=totals.sales+totals.additions;if(!batch.length){container.innerHTML='<div class="empty-state">Load the catalog, then scan a barcode. Each scanned item defaults to a one-unit sale.</div>';return;}container.innerHTML=batch.map(function(item,index){const catalogItem=getCatalogItem(item.id),name=catalogItem?catalogItem.name:item.name,price=catalogItem?catalogItem.price:item.price,category=catalogItem?catalogItem.category:item.category,meta=[category,formatCurrency(price)].filter(Boolean).join(" • ");return `<div class="item-card"><div class="item-info"><div class="item-id">Item ID #${escapeHtml(item.id)}</div><div class="item-name">${escapeHtml(name||"Merchandise Item #"+item.id)}</div><div class="item-meta">${escapeHtml(meta||"Catalog details unavailable")}</div><span class="item-size">Size: ${escapeHtml(item.size)}</span></div><div class="adjustment-grid" aria-label="Item adjustment quantities"><label class="adjustment-cell sale"><span>− SALE</span><input type="number" min="0" step="1" inputmode="numeric" value="${item.saleQty}" aria-label="Sales quantity" onchange="setLineQuantity(${index}, 'saleQty', this.value)" /></label><label class="adjustment-cell add"><span>+ ADD</span><input type="number" min="0" step="1" inputmode="numeric" value="${item.addQty}" aria-label="Inventory-add quantity" onchange="setLineQuantity(${index}, 'addQty', this.value)" /></label></div><button class="btn-delete" type="button" aria-label="Remove item" onclick="deleteItem(${index})">✕</button></div>`;}).join("");}
     function buildBatchId(){const timestamp=new Date().toISOString().replace(/[-:.TZ]/g,"").slice(0,14),randomPart=Math.random().toString(36).substring(2,8).toUpperCase();return "B-"+timestamp+"-"+randomPart;}
-    function dispatchSyncEmail(){const totals=batchTotals();if(!totals.sales&&!totals.additions){alert("The batch is empty. Scan an item or enter an adjustment first.");return;}if(syncEmail===CONFIG.DEFAULT_SYNC_EMAIL||syncEmail.includes("your.email@")){alert("Set the destination sync email before submitting the batch.");changeEmail();return;}if(!confirm("Sales: −"+totals.sales+"\nInventory added: +"+totals.additions+"\n\nSubmit this batch?"))return;const batchId=buildBatchId(),payloadItems=[];batch.forEach(function(item){if(item.saleQty>0)payloadItems.push({id:item.id,size:item.size,qty:item.saleQty,operation:"REMOVE",batchId:batchId,scannedAt:item.scannedAt});if(item.addQty>0)payloadItems.push({id:item.id,size:item.size,qty:item.addQty,operation:"ADD",batchId:batchId,scannedAt:item.scannedAt});});const mailtoUrl="mailto:"+syncEmail+"?subject="+encodeURIComponent(CONFIG.EMAIL_SUBJECT+" [BATCH]")+"&body="+encodeURIComponent(JSON.stringify(payloadItems));if(mailtoUrl.length>7000){alert("This batch is too large for an email link. Submit a smaller batch to prevent truncation.");return;}window.location.href=mailtoUrl;setTimeout(function(){if(confirm("Did you send the sync email? Click OK to clear this batch.")){batch=[];saveBatch();}focusBarcodeInput();},2500);}
+    function dispatchSyncEmail(){const totals=batchTotals();if(!totals.sales&&!totals.additions){alert("The batch is empty. Scan an item or enter an adjustment first.");return;}if(syncEmail===CONFIG.DEFAULT_SYNC_EMAIL||syncEmail.includes("your.email@")){alert("Set the destination sync email before submitting the batch.");changeEmail();return;}if(!confirm("Sales: −"+totals.sales+"\nInventory added: +"+totals.additions+"\n\nSubmit this batch?"))return;const batchId=buildBatchId(),payloadItems=[];batch.forEach(function(item){if(item.saleQty>0)payloadItems.push({id:item.id,size:item.size,qty:item.saleQty,operation:"REMOVE",batchId:batchId,scannedAt:item.scannedAt});if(item.addQty>0)payloadItems.push({id:item.id,size:item.size,qty:item.addQty,operation:"ADD",batchId:batchId,scannedAt:item.scannedAt});});const readableRows = payloadItems.map(function(item) {
+  const catalogItem = getCatalogItem(item.id);
+
+  const itemName = catalogItem
+    ? catalogItem.name
+    : "Merchandise Item #" + item.id;
+
+  return (
+    String(item.id).padEnd(6) + " | " +
+    String(item.size).padEnd(5) + " | " +
+    String(item.qty).padEnd(4) + " | " +
+    String(item.operation).padEnd(6) + " | " +
+    itemName
+  );
+});
+
+const emailBody = [
+  "CHIEFS' MESS INVENTORY BATCH",
+  "===============================================",
+  "Batch ID: " + batchId,
+  "Sales: -" + totals.sales + "   |   Inventory Added: +" + totals.additions,
+  "",
+  "ITEM ID | SIZE  | QTY  | ACTION | ITEM NAME",
+  "-----------------------------------------------",
+  ...readableRows,
+  "-----------------------------------------------",
+  "",
+  "AUTOMATION PAYLOAD — DO NOT EDIT BELOW THIS LINE",
+  JSON.stringify(payloadItems)
+].join("\n");
+
+const mailtoUrl =
+  "mailto:" + syncEmail +
+  "?subject=" + encodeURIComponent(CONFIG.EMAIL_SUBJECT + " [BATCH]") +
+  "&body=" + encodeURIComponent(emailBody);if(mailtoUrl.length>7000){alert("This batch is too large for an email link. Submit a smaller batch to prevent truncation.");return;}window.location.href=mailtoUrl;setTimeout(function(){if(confirm("Did you send the sync email? Click OK to clear this batch.")){batch=[];saveBatch();}focusBarcodeInput();},2500);}
     function getCameraFormats(){if(typeof Html5QrcodeSupportedFormats==="undefined")return undefined;return CONFIG.CAMERA_FORMATS.map(function(name){return Html5QrcodeSupportedFormats[name];}).filter(function(value){return typeof value!=="undefined";});}
     async function startCameraScanner(){if(cameraRunning)return;if(typeof Html5Qrcode==="undefined"){alert("Camera-scanner support did not load. Check phone Internet access and reopen the HTML file. Bluetooth HID scanning and manual entry will still work.");return;}const adjustment=getCurrentAdjustment();if(adjustment===null)return;cameraModal.classList.add("open");cameraStatus.innerText="Opening rear camera...";cameraScanLocked=false;try{const formats=getCameraFormats();html5QrCode=new Html5Qrcode("cameraReader",formats&&formats.length?{formatsToSupport:formats}:undefined);await html5QrCode.start({facingMode:"environment"},{fps:10,qrbox:{width:280,height:140},aspectRatio:1.7778},onCameraScanSuccess,function(){});cameraRunning=true;cameraStatus.innerText="Camera active. Current adjustment: "+(adjustment>0?"+":"")+adjustment+".";}catch(error){alert("Could not start the phone camera. Open the HTML in a browser, allow camera permission, and try again. Bluetooth HID scanning/manual entry will still work.");await stopCameraScanner();}}
     async function onCameraScanSuccess(decodedText){if(cameraScanLocked)return;cameraScanLocked=true;cameraStatus.innerText="Barcode detected. Adding item...";await stopCameraScanner();const added=addItemToBatch(String(decodedText).trim().toUpperCase());if(!added)barcodeInput.value=String(decodedText).trim().toUpperCase();focusBarcodeInput();}
